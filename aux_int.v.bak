@@ -1,0 +1,98 @@
+module aux_int (
+    input  wire        sys_clk,
+    input  wire        sys_rst,
+    input  wire [31:0] aux_in,
+    output wire [31:0] aux_ip
+);
+
+    reg [31:0] aux_reg;
+
+    always @(posedge sys_clk) begin
+        aux_reg <= aux_in;
+    end
+
+    assign aux_ip = sys_rst ? 32'b0 : aux_reg;
+
+endmodule
+
+`timescale 1ns/1ps
+
+
+module aux_int_tb;
+
+    reg         sys_clk;
+    reg         sys_rst;
+    reg  [31:0] aux_in;
+    wire [31:0] aux_ip;
+
+    aux_int dut (
+        .sys_clk(sys_clk),
+        .sys_rst(sys_rst),
+        .aux_in(aux_in),
+        .aux_ip(aux_ip)
+    );
+
+    initial sys_clk = 0;
+    always #5 sys_clk = ~sys_clk;
+
+    integer passed = 0;
+    integer failed = 0;
+
+    initial begin
+        $dumpfile("wave.vcd");
+        $dumpvars(0, aux_int_tb);
+
+        sys_rst = 1;
+        aux_in  = 32'hDEADBEEF;
+        @(posedge sys_clk); #1;
+        if (aux_ip !== 32'b0) begin
+            $display("FAILED: aux_ip should be 0 under reset, got %h", aux_ip);
+            failed = failed + 1;
+        end else begin
+            $display("PASSED: reset forces aux_ip = 0");
+            passed = passed + 1;
+        end
+
+        sys_rst = 0;
+        aux_in  = 32'h12345678;
+        @(posedge sys_clk); #1;
+        if (aux_ip !== 32'h12345678) begin
+            $display("FAILED: after 1st sample, aux_ip = %h (expected 12345678)", aux_ip);
+            failed = failed + 1;
+        end else begin
+            $display("PASSED: sampled aux_in correctly = %h", aux_ip);
+            passed = passed + 1;
+        end
+
+        aux_in = 32'hA5A5A5A5;
+        @(posedge sys_clk); #1;
+        if (aux_ip !== 32'hA5A5A5A5) begin
+            $display("FAILED: after 2nd sample, aux_ip = %h (expected A5A5A5A5)", aux_ip);
+            failed = failed + 1;
+        end else begin
+            $display("PASSED: sampled aux_in correctly = %h", aux_ip);
+            passed = passed + 1;
+        end
+
+        sys_rst = 1;
+        @(posedge sys_clk); #1;
+        if (aux_ip !== 32'b0) begin
+            $display("FAILED: aux_ip should be 0 after reset, got %h", aux_ip);
+            failed = failed + 1;
+        end else begin
+            $display("PASSED: aux_ip cleared to 0 after reset");
+            passed = passed + 1;
+        end
+
+        $display("------------------------------");
+        $display("TEST SUMMARY: %0d passed, %0d failed", passed, failed);
+        if (failed == 0)
+            $display(">> ALL TESTS PASSED <<");
+        else
+            $display(">> SOME TESTS FAILED <<");
+
+        $finish;
+    end
+
+endmodule
+

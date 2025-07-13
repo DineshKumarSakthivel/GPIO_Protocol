@@ -1,0 +1,218 @@
+module gpio_topblock(
+    input        pclk,
+    input        presetn,
+    input        psel,
+    input        penable,
+    input        pwrite,
+    input [31:0] paddr,
+    input [31:0] pwdata,
+    input [31:0] aux_in,
+    input        ext_clk_pad_i,
+    output       irq,
+    output       pready,
+    inout [31:0] io_pad,
+    output [31:0] prdata
+);
+
+    wire sysclk, sysrst, gpio_we;
+    wire [31:0] gpio_addr, gpio_data_ip, gpio_data_op, aux_i, out_pad_o, oen_padoe_o, in_pad_i;
+    wire gpio_eclk, gpio_inta_op;
+
+    apb_slavesec apb (
+        .pclk       (pclk),
+        .presetn    (presetn),
+        .psel       (psel),
+        .penable    (penable),
+        .pwrite     (pwrite),
+        .paddr      (paddr),
+        .pwdata     (pwdata),
+        .gpio_dat_o (gpio_data_op),
+        .gpio_inta_o(gpio_inta_op),
+        .pready     (pready),
+        .sysclk     (sysclk),
+        .sysrst     (sysrst),
+        .gpio_we    (gpio_we),
+        .gpio_addr  (gpio_addr),
+        .gpio_data_i(gpio_data_ip),
+        .prdata     (prdata),
+        .irq        (irq)
+    );
+
+    aux_int aux (
+        .sysclk(sysclk),
+        .sysrst(sysrst),
+        .aux_in(aux_in),
+        .aux_out(aux_i)
+    );
+
+    gpio_register gp (
+        .sysclk        (sysclk),
+        .sysrst        (sysrst),
+        .gpio_we       (gpio_we),
+        .gpio_addr     (gpio_addr),
+        .gpio_data_i   (gpio_data_ip),
+        .aux_i         (aux_i),
+        .in_pad_i      (in_pad_i),
+        .gpio_eclk     (gpio_eclk),
+        .aux_i_o       (), // Leave unconnected or connect if needed
+        .gpio_inta_o   (gpio_inta_op),
+        .gpio_dat_o    (gpio_data_op),
+        .out_pad_o     (out_pad_o),
+        .oen_padoe_o   (oen_padoe_o)
+    );
+
+    io_interface io (
+        .out_pad_o     (out_pad_o),
+        .oen_padoe_o   (oen_padoe_o),
+        .in_pad_i      (in_pad_i),
+        .io_pad        (io_pad),
+        .ext_clk_pad_i (ext_clk_pad_i),
+        .gpio_eclk     (gpio_eclk)
+    );
+
+endmodule
+
+`define RGPIO_IN        32'h00
+`define RGPIO_OUT       32'h04
+`define RGPIO_OE        32'h08
+`define RGPIO_INTE      32'h0C
+`define RGPIO_PTRIG     32'h10
+`define RGPIO_AUX       32'h14
+`define RGPIO_CTRL      32'h18
+`define RGPIO_INTS      32'h1C
+`define RGPIO_ECLK      32'h20
+`define RGPIO_NEC       32'h24
+
+module gpio_topblock_tb;
+
+    reg        pclk;
+    reg        presetn;
+    reg        psel;
+    reg        penable;
+    reg        pwrite;
+    reg [31:0] paddr;
+    reg [31:0] pwdata;
+    reg [31:0] aux_in;
+    reg        ext_clk_pad_i;
+    wire [31:0] io_pad;
+    wire        pready;
+    wire        irq;
+    wire [31:0] prdata;
+    reg         io_dir;
+    reg [31:0]  temp;
+
+    gpio_topblock DUT (
+        .pclk           (pclk),
+        .presetn        (presetn),
+        .psel           (psel),
+        .penable        (penable),
+        .pwrite         (pwrite),
+        .paddr          (paddr),
+        .pwdata         (pwdata),
+        .aux_in         (aux_in),
+        .irq            (irq),
+        .pready         (pready),
+        .io_pad         (io_pad),
+        .ext_clk_pad_i  (ext_clk_pad_i),
+        .prdata         (prdata)
+    );
+
+    always begin
+        #5 ext_clk_pad_i = ~ext_clk_pad_i;
+    end
+
+    always begin
+        #10 pclk = ~pclk;
+    end
+
+    task initialise;
+    begin
+        {pclk, presetn, psel, penable, pwrite, paddr, pwdata, aux_in, ext_clk_pad_i} = 0;
+        io_dir = 1'b0;
+        temp = 32'b0;
+    end
+    endtask
+
+    task reset;
+    begin
+        presetn = 1'b0;
+        @(negedge pclk);
+        @(negedge pclk);
+        presetn = 1'b1;
+    end
+    endtask
+
+    task apb_write(input [31:0] addr, input [31:0] in_data);
+    begin
+        @(negedge pclk);
+        paddr   = addr;
+        psel    = 1'b1;
+        pwrite  = 1'b1;
+        penable = 1'b0;
+        pwdata  = in_data;
+        @(negedge pclk);
+        penable = 1'b1;
+        @(negedge pclk);
+        psel    = 1'b0;
+        penable = 1'b0;
+    end
+    endtask
+
+    task apb_read(input [31:0] addr);
+    begin
+        @(negedge pclk);
+        paddr   = addr;
+        psel    = 1'b1;
+        pwrite  = 1'b0;
+        penable = 1'b0;
+        @(negedge pclk);
+        penable = 1'b1;
+        @(negedge pclk);
+        psel    = 1'b0;
+        penable = 1'b0;
+    end
+    endtask
+
+    task aux_write(input [31:0] a);
+    begin
+        @(negedge pclk);
+        aux_in = a;
+    end
+    endtask
+
+    task io_pad_input(input [31:0] in_temp);
+    begin
+        io_dir = 1'b0;
+        @(negedge ext_clk_pad_i);
+        temp = in_temp;
+    end
+    endtask
+
+    task io_pad_output;
+    begin
+        io_dir = 1'b1;
+    end
+    endtask
+
+    assign io_pad = (io_dir) ? temp : 32'bz;
+
+    initial begin
+        initialise;
+        #10;
+        reset;
+        io_pad_input(32'h0EEE0FFF);
+        apb_write(`RGPIO_OE,    32'h00000000);
+        apb_write(`RGPIO_ECLK,  32'h00000000);
+        apb_write(`RGPIO_NEC,   32'h00000000);
+        apb_write(`RGPIO_CTRL,  {30'b0, 1'b0, 1'b1});
+        apb_write(`RGPIO_PTRIG, 32'hFFFFFFFF);
+        apb_write(`RGPIO_PTRIG, 32'h00000000);
+        apb_write(`RGPIO_INTS,  32'h00C0FF00);
+        apb_write(`RGPIO_INTE,  32'h00EF00FF);
+        io_pad_input(32'hFFFF00CC);
+        apb_read(`RGPIO_INTS);
+        #100;
+        $finish;
+    end
+
+endmodule
